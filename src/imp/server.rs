@@ -13,9 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_channel::mpsc;
-use futures_core::Stream;
-use futures_util::{future::poll_fn, ready, select, FutureExt, SinkExt, StreamExt};
+use futures_util::{future::poll_fn, ready, select, FutureExt};
+use napi::tokio::sync::mpsc;
 use openssl::ssl::SslAcceptor;
 
 use super::{
@@ -130,21 +129,15 @@ impl SessionEndpoint {
     /// The returned SDP descriptor contains a digest of the x509 certificate the server will use
     /// for DTLS, and the browser will ensure that this digest matches before starting a WebRTC
     /// connection.
-    pub async fn session_request<I, E, S>(
-        &mut self,
-        sdp_descriptor: S,
-    ) -> Result<String, SessionError>
-    where
-        I: AsRef<[u8]>,
-        E: Into<Box<dyn Error + Send + Sync>>,
-        S: Stream<Item = Result<I, E>>,
-    {
+    pub async fn session_request(
+        &self,
+        sdp_descriptor: impl AsRef<[u8]>,
+    ) -> Result<String, SessionError> {
         const SERVER_USER_LEN: usize = 12;
         const SERVER_PASSWD_LEN: usize = 24;
 
-        let SdpFields { ice_ufrag, mid, .. } = parse_sdp_fields(sdp_descriptor)
-            .await
-            .map_err(|e| SessionError::StreamError(e.into()))?;
+        let SdpFields { ice_ufrag, mid, .. } =
+            parse_sdp_fields(sdp_descriptor).map_err(|e| SessionError::StreamError(e.into()))?;
 
         let (incoming_session, response) = {
             let mut rng = rand::rng();
@@ -328,10 +321,7 @@ impl<R: Runtime> Server<R> {
         Ok(())
     }
 
-    /// Send the given message to the given remote client, if they are connected.
-    ///
-    /// The given message must be less than `MAX_MESSAGE_LEN`.
-    pub async fn send(
+    pub fn queue_send(
         &mut self,
         message: &[u8],
         message_type: MessageType,
@@ -363,6 +353,23 @@ impl<R: Runtime> Server<R> {
 
         self.outgoing_udp
             .extend(client.take_outgoing_packets().map(|p| (p, *remote_addr)));
+        Ok(())
+    }
+
+    pub async fn flush_send(&mut self) -> Result<(), IoError> {
+        self.send_outgoing().await
+    }
+
+    /// Send the given message to the given remote client, if they are connected.
+    ///
+    /// The given message must be less than `MAX_MESSAGE_LEN`.
+    pub async fn send(
+        &mut self,
+        message: &[u8],
+        message_type: MessageType,
+        remote_addr: &SocketAddr,
+    ) -> Result<(), SendError> {
+        self.queue_send(message, message_type, remote_addr)?;
         Ok(self.send_outgoing().await?)
     }
 
@@ -418,7 +425,7 @@ impl<R: Runtime> Server<R> {
             };
 
             select! {
-                incoming_session = self.incoming_session_stream.next() => {
+                incoming_session = self.incoming_session_stream.recv().fuse() => {
                     Next::IncomingSession(
                         incoming_session.expect("connection to SessionEndpoint has closed")
                     )

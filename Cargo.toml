@@ -13,9 +13,7 @@ napi = { version = "3.0.0", features = [ "tokio_rt", "tokio_net", "tokio_time" ]
 napi-derive = "3.0.0"
 byteorder = "1.5"
 crc = "3.3"
-futures-core = { version = "0.3" }
-futures-channel = { version = "0.3", features = ["sink"] }
-futures-util = { version = "0.3", features = ["sink"] }
+futures-util = "0.3"
 log = "0.4"
 pin-project = "1.0"
 rand = "0.9"

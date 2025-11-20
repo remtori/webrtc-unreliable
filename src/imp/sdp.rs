@@ -1,7 +1,5 @@
 use std::{error, str};
 
-use futures_core::Stream;
-use futures_util::{pin_mut, StreamExt};
 use rand::Rng;
 
 pub type Error = Box<dyn error::Error + Send + Sync>;
@@ -13,12 +11,7 @@ pub struct SdpFields {
     pub mid: String,
 }
 
-pub async fn parse_sdp_fields<I, E, S>(body: S) -> Result<SdpFields, Error>
-where
-    I: AsRef<[u8]>,
-    E: Into<Error>,
-    S: Stream<Item = Result<I, E>>,
-{
+pub fn parse_sdp_fields(body: impl AsRef<[u8]>) -> Result<SdpFields, Error> {
     const MAX_SDP_LINE: usize = 512;
 
     fn after_prefix<'a>(s: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
@@ -36,27 +29,23 @@ where
     let mut found_ice_passwd = None;
     let mut found_mid = None;
 
-    pin_mut!(body);
-    while let Some(res) = body.next().await {
-        let chunk = res.map_err(Into::into)?;
-        for &c in chunk.as_ref() {
-            if c == b'\r' || c == b'\n' {
-                if !line_buf.is_empty() {
-                    if let Some(ice_ufrag) = after_prefix(&line_buf, b"a=ice-ufrag:") {
-                        found_ice_ufrag = Some(String::from_utf8(ice_ufrag.to_vec())?);
-                    }
-                    if let Some(ice_passwd) = after_prefix(&line_buf, b"a=ice-pwd:") {
-                        found_ice_passwd = Some(String::from_utf8(ice_passwd.to_vec())?);
-                    }
-                    if let Some(mid) = after_prefix(&line_buf, b"a=mid:") {
-                        found_mid = Some(String::from_utf8(mid.to_vec())?);
-                    }
-                    line_buf.clear();
+    for &c in body.as_ref() {
+        if c == b'\r' || c == b'\n' {
+            if !line_buf.is_empty() {
+                if let Some(ice_ufrag) = after_prefix(&line_buf, b"a=ice-ufrag:") {
+                    found_ice_ufrag = Some(String::from_utf8(ice_ufrag.to_vec())?);
                 }
-            } else {
-                if line_buf.len() < MAX_SDP_LINE {
-                    line_buf.push(c);
+                if let Some(ice_passwd) = after_prefix(&line_buf, b"a=ice-pwd:") {
+                    found_ice_passwd = Some(String::from_utf8(ice_passwd.to_vec())?);
                 }
+                if let Some(mid) = after_prefix(&line_buf, b"a=mid:") {
+                    found_mid = Some(String::from_utf8(mid.to_vec())?);
+                }
+                line_buf.clear();
+            }
+        } else {
+            if line_buf.len() < MAX_SDP_LINE {
+                line_buf.push(c);
             }
         }
     }
@@ -99,8 +88,8 @@ pub fn gen_sdp_response<R: Rng>(
          \"type\":\"answer\"}},\"candidate\":{{\"sdpMLineIndex\":0,\
          \"sdpMid\":\"{mid}\",\"candidate\":\"candidate:1 1 UDP {rand2} {ip} {port} \
          typ host\"}}}}",
-        rand1 = rng.gen::<u32>(),
-        rand2 = rng.gen::<u32>(),
+        rand1 = rng.random::<u32>(),
+        rand2 = rng.random::<u32>(),
         fingerprint = cert_fingerprint,
         ip = server_ip,
         port = server_port,
