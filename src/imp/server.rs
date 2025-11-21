@@ -137,7 +137,7 @@ impl SessionEndpoint {
 		const SERVER_PASSWD_LEN: usize = 24;
 
 		let SdpFields { ice_ufrag, mid, .. } =
-			parse_sdp_fields(sdp_descriptor).map_err(|e| SessionError::StreamError(e.into()))?;
+			parse_sdp_fields(sdp_descriptor).map_err(|e| SessionError::StreamError(e))?;
 
 		let (incoming_session, response) = {
 			let mut rng = rand::rng();

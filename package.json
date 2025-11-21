@@ -1,14 +1,13 @@
 {
 	"name": "webrtc-unreliable",
-	"version": "1.0.0",
+	"version": "0.0.1",
 	"description": "Template project for writing node package with napi-rs",
 	"main": "index.js",
 	"repository": {
 		"type": "git",
-		"url": "git+ssh://git@github.com/napi-rs/package-template.git"
+		"url": "git+ssh://git@github.com/remtori/webrtc-unreliable.git"
 	},
 	"license": "MIT",
-	"browser": "browser.js",
 	"keywords": [
 		"napi-rs",
 		"NAPI",
@@ -20,7 +19,8 @@
 	"files": [
 		"index.d.ts",
 		"index.js",
-		"browser.js"
+		"binding.d.ts",
+		"binding.js"
 	],
 	"napi": {
 		"binaryName": "webrtc-unreliable",
@@ -43,7 +43,6 @@
 	},
 	"scripts": {
 		"artifacts": "napi artifacts",
-		"bench": "node --import @oxc-node/core/register benchmark/bench.ts",
 		"build": "napi build --platform --release --js bindings.js --dts bindings.d.ts",
 		"build:debug": "napi build --platform --js bindings.js --dts bindings.d.ts",
 		"format": "run-p format:prettier format:rs",
@@ -51,27 +50,20 @@
 		"format:rs": "cargo fmt",
 		"lint": "oxlint .",
 		"prepublishOnly": "napi prepublish -t npm",
-		"test": "ava",
 		"preversion": "napi build --platform && git add .",
 		"version": "napi version",
 		"prepare": "husky"
 	},
 	"devDependencies": {
-		"@emnapi/core": "^1.5.0",
-		"@emnapi/runtime": "^1.5.0",
 		"@hono/node-server": "^1.19.6",
 		"@napi-rs/cli": "^3.2.0",
-		"@oxc-node/core": "^0.0.34",
 		"@types/node": "^24.10.1",
-		"ava": "^6.4.1",
-		"chalk": "^5.6.2",
 		"hono": "^4.10.6",
 		"husky": "^9.1.7",
 		"lint-staged": "^16.1.6",
 		"npm-run-all2": "^8.0.4",
 		"oxlint": "^1.14.0",
 		"prettier": "^3.6.2",
-		"tinybench": "^5.0.1",
 		"typescript": "^5.9.2"
 	},
 	"lint-staged": {
@@ -80,20 +72,6 @@
 		],
 		"*.@(js|ts|tsx|yml|yaml|md|json)": [
 			"prettier --write"
-		]
-	},
-	"ava": {
-		"extensions": {
-			"ts": "module"
-		},
-		"timeout": "2m",
-		"workerThreads": false,
-		"environmentVariables": {
-			"OXC_TSCONFIG_PATH": "./__test__/tsconfig.json"
-		},
-		"nodeArguments": [
-			"--import",
-			"@oxc-node/core/register"
 		]
 	},
 	"prettier": {

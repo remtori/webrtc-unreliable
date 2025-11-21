@@ -583,7 +583,7 @@ fn receive_sctp_packet(
 			SctpChunk::CookieEcho { state_cookie } => {
 				if state_cookie == SCTP_COOKIE && client_state.sctp_state != SctpState::Shutdown {
 					send_sctp_packet(
-						&buffer_pool,
+						buffer_pool,
 						ssl_stream,
 						SctpPacket {
 							source_port: client_state.sctp_local_port,

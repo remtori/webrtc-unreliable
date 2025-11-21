@@ -22,19 +22,22 @@ enum SignalMessage {
 	Stop,
 }
 
+enum SignalEvent {
+	Message((String, Vec<u8>)),
+	Error(String),
+	Closed,
+}
+
 #[napi]
 impl NativeWebrtcUnreliableServer {
-	#[napi(
-		factory,
-		ts_args_type = "listenAddress: string, publicAddress: string, onPacket: (remoteAddr: string, message: Uint8Array) => void"
-	)]
+	#[napi]
 	pub async fn create(
 		listen_addr: String,
 		public_addr: String,
-		on_packet: ThreadsafeFunction<
-			FnArgs<(String, Uint8Array)>,
+		on_event: ThreadsafeFunction<
+			FnArgs<(u32, String, Option<Buffer>)>,
 			(),
-			FnArgs<(String, Uint8Array)>,
+			FnArgs<(u32, String, Option<Buffer>)>,
 			Status,
 			false,
 		>,
@@ -55,28 +58,39 @@ impl NativeWebrtcUnreliableServer {
 		})?;
 
 		let (send_tx, send_rx) = mpsc::unbounded_channel();
-		let (session_tx, mut session_rx) = mpsc::channel(1);
+		let server = imp::tokio::new_server(listen_addr, public_addr)?;
+		let session = server.session_endpoint();
 
 		tokio::spawn(async move {
-			let server = imp::tokio::new_server(listen_addr, public_addr)?;
-			session_tx.send(server.session_endpoint()).await.unwrap();
-
-			Self::run(server, send_rx, move |remote_addr, message| {
-				let message_buf = Uint8Array::from(Buffer::from(message));
-				on_packet.call(
-					FnArgs::from((remote_addr, message_buf)),
-					ThreadsafeFunctionCallMode::NonBlocking,
-				);
+			Self::run(server, send_rx, move |ev| match ev {
+				SignalEvent::Message((remote_addr, message)) => {
+					let message_buf = Buffer::from(message);
+					on_event.call(
+						FnArgs::from((0u32, remote_addr, Some(message_buf))),
+						ThreadsafeFunctionCallMode::NonBlocking,
+					);
+				}
+				SignalEvent::Error(err_msg) => {
+					on_event.call(
+						FnArgs::from((1u32, err_msg, None)),
+						ThreadsafeFunctionCallMode::NonBlocking,
+					);
+				}
+				SignalEvent::Closed => {
+					on_event.call(
+						FnArgs::from((2u32, String::from("Connection closed"), None)),
+						ThreadsafeFunctionCallMode::NonBlocking,
+					);
+				}
 			})
 			.await
 		});
 
-		let session = session_rx.recv().await.unwrap();
 		Ok(Self { session, send_tx })
 	}
 
-	#[napi(ts_args_type = "sdpDescriptor: Uint8Array")]
-	pub async fn accept_connection(&self, sdp_descriptor: Buffer) -> Result<String> {
+	#[napi(ts_args_type = "sdpDescriptor: Buffer")]
+	pub async fn accept(&self, sdp_descriptor: Buffer) -> Result<String> {
 		use imp::SessionError;
 
 		let sdp_response = self.session.session_request(sdp_descriptor).await.map_err(
@@ -92,7 +106,7 @@ impl NativeWebrtcUnreliableServer {
 		Ok(sdp_response)
 	}
 
-	#[napi(ts_args_type = "remoteAddr: string, message: Uint8Array")]
+	#[napi(ts_args_type = "remoteAddr: string, message: Buffer")]
 	pub fn send(&self, remote_addr: String, message: Buffer) -> Result<()> {
 		let remote_addr: SocketAddr = remote_addr.parse().map_err(|e: AddrParseError| {
 			std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
@@ -124,8 +138,8 @@ impl NativeWebrtcUnreliableServer {
 	async fn run(
 		mut server: imp::Server<imp::tokio::Runtime>,
 		mut sender_rx: mpsc::UnboundedReceiver<SignalMessage>,
-		mut on_packet: impl FnMut(String, Vec<u8>) + Send + 'static,
-	) -> Result<()> {
+		mut emit: impl FnMut(SignalEvent) + Send + 'static,
+	) {
 		let mut message_buf = Vec::new();
 		'mainloop: loop {
 			let received = match server.recv().await {
@@ -135,14 +149,17 @@ impl NativeWebrtcUnreliableServer {
 					Some((received.message_type, received.remote_addr))
 				}
 				Err(err) => {
-					log::warn!("could not receive RTC message: {:?}", err);
+					emit(SignalEvent::Error(format!(
+						"could not receive RTC message: {:?}",
+						err
+					)));
 					None
 				}
 			};
 
 			if let Some((_, remote_addr)) = received {
 				let remote_addr_str = remote_addr.to_string();
-				on_packet(remote_addr_str, message_buf.clone());
+				emit(SignalEvent::Message((remote_addr_str, message_buf.clone())));
 			}
 
 			loop {
@@ -152,7 +169,10 @@ impl NativeWebrtcUnreliableServer {
 							if let Err(err) =
 								server.queue_send(&message, imp::MessageType::Binary, &remote_addr)
 							{
-								log::warn!("could not send message to {}: {:?}", remote_addr, err);
+								emit(SignalEvent::Error(format!(
+									"could not send message to {}: {:?}",
+									remote_addr, err
+								)));
 							}
 						}
 						SignalMessage::Kick(remote_addr) => {
@@ -169,9 +189,14 @@ impl NativeWebrtcUnreliableServer {
 				};
 			}
 
-			server.flush_send().await?;
+			if let Err(err) = server.flush_send().await {
+				emit(SignalEvent::Error(format!(
+					"error flushing send queue: {}",
+					err
+				)));
+			}
 		}
 
-		Ok(())
+		emit(SignalEvent::Closed);
 	}
 }
