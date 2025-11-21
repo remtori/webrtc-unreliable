@@ -10,21 +10,21 @@ use std::net::{AddrParseError, SocketAddr};
 
 mod imp;
 
-#[napi]
-pub fn plus_100(input: u32) -> u32 {
-    input + 100
-}
-
 #[napi(js_name = "WebrtcUnreliableServer")]
 pub struct JsWebrtcUnreliableServer {
     start_state: Mutex<
         Option<(
             imp::Server<imp::tokio::Runtime>,
-            mpsc::UnboundedReceiver<(SocketAddr, Vec<u8>)>,
+            mpsc::UnboundedReceiver<SignalMessage>,
         )>,
     >,
     session: imp::SessionEndpoint,
-    send_tx: mpsc::UnboundedSender<(SocketAddr, Vec<u8>)>,
+    send_tx: mpsc::UnboundedSender<SignalMessage>,
+}
+
+enum SignalMessage {
+    Send((SocketAddr, Vec<u8>)),
+    Kick(SocketAddr),
 }
 
 #[napi]
@@ -49,7 +49,7 @@ impl JsWebrtcUnreliableServer {
         })
     }
 
-    #[napi]
+    #[napi(ts_args_type = "sdpDescriptor: Uint8Array")]
     pub async fn accept_connection(&self, sdp_descriptor: Buffer) -> Result<String> {
         use imp::SessionError;
 
@@ -67,17 +67,28 @@ impl JsWebrtcUnreliableServer {
     }
 
     #[napi]
+    pub fn kick(&self, remote_addr: String) -> Result<()> {
+        let remote_addr: SocketAddr = remote_addr.parse().map_err(|e: AddrParseError| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
+        })?;
+
+        self.send_tx
+            .send(SignalMessage::Kick(remote_addr))
+            .map_err(|e| Error::from_reason(e.to_string()))
+    }
+
+    #[napi(ts_args_type = "remoteAddr: string, message: Uint8Array")]
     pub fn send(&self, remote_addr: String, message: Buffer) -> Result<()> {
         let remote_addr: SocketAddr = remote_addr.parse().map_err(|e: AddrParseError| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
         })?;
 
         self.send_tx
-            .send((remote_addr, message.to_vec()))
+            .send(SignalMessage::Send((remote_addr, message.to_vec())))
             .map_err(|e| Error::from_reason(e.to_string()))
     }
 
-    #[napi]
+    #[napi(ts_args_type = "onPacketRecv: (remoteAddr: string, message: Uint8Array) => void")]
     pub async fn start(&self, on_packet_recv: ThreadsafeFunction<(String, Buffer)>) -> Result<()> {
         let (mut server, mut recv_rx) = {
             let mut start_state = self.start_state.lock().await;
@@ -112,19 +123,24 @@ impl JsWebrtcUnreliableServer {
             }
 
             loop {
-                let (remote_addr, message) = match recv_rx.try_recv() {
-                    Ok(v) => v,
+                match recv_rx.try_recv() {
+                    Ok(msg) => match msg {
+                        SignalMessage::Send((remote_addr, message)) => {
+                            if let Err(err) =
+                                server.queue_send(&message, imp::MessageType::Binary, &remote_addr)
+                            {
+                                log::warn!("could not send message to {}: {:?}", remote_addr, err);
+                            }
+                        }
+                        SignalMessage::Kick(remote_addr) => {
+                            server.disconnect(&remote_addr);
+                        }
+                    },
                     Err(err) => match err {
                         mpsc::error::TryRecvError::Empty => break,
                         mpsc::error::TryRecvError::Disconnected => break 'mainloop,
                     },
                 };
-
-                if let Err(err) =
-                    server.queue_send(&message, imp::MessageType::Binary, &remote_addr)
-                {
-                    log::warn!("could not send message to {}: {:?}", remote_addr, err);
-                }
             }
 
             server.flush_send().await?;

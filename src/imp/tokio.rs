@@ -60,8 +60,6 @@ impl super::runtime::Runtime for Runtime {
     }
 }
 
-pub type Server = super::server::Server<Runtime>;
-
 pub fn new_server(
     listen_addr: SocketAddr,
     public_addr: SocketAddr,

@@ -16,7 +16,7 @@ use openssl::{
         SslAcceptor, SslStream,
     },
 };
-use rand::{thread_rng, Rng};
+use rand::Rng;
 
 use super::buffer_pool::{BufferPool, OwnedBuffer};
 use super::sctp::{
@@ -547,15 +547,15 @@ fn receive_sctp_packet(
                     return Ok(false);
                 }
 
-                let mut rng = thread_rng();
+                let mut rng = rand::rng();
 
                 client_state.sctp_local_port = sctp_packet.dest_port;
                 client_state.sctp_remote_port = sctp_packet.source_port;
 
-                client_state.sctp_local_verification_tag = rng.gen();
+                client_state.sctp_local_verification_tag = rng.random();
                 client_state.sctp_remote_verification_tag = initiate_tag;
 
-                client_state.sctp_local_tsn = rng.gen();
+                client_state.sctp_local_tsn = rng.random();
                 client_state.sctp_remote_tsn = initial_tsn;
 
                 send_sctp_packet(

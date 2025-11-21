@@ -19,7 +19,7 @@ impl BufferPool {
     ///
     /// The buffer will be returned to the pool when the handle is dropped, unless it is converted
     /// to an `OwnedBuffer`.
-    pub fn acquire(&self) -> BufferHandle {
+    pub fn acquire<'a>(&'a self) -> BufferHandle<'a> {
         let mut buffer = self.0.try_lock().unwrap().pop().unwrap_or_default();
         buffer.0.clear();
         BufferHandle(self, Some(buffer))
@@ -27,7 +27,7 @@ impl BufferPool {
 
     /// Adopt an owned buffer, returning a handle that will return the owned buffer to the pool on
     /// drop.
-    pub fn adopt(&self, buffer: OwnedBuffer) -> BufferHandle {
+    pub fn adopt<'a>(&'a self, buffer: OwnedBuffer) -> BufferHandle<'a> {
         BufferHandle(self, Some(buffer))
     }
 

@@ -296,8 +296,8 @@ impl<R: Runtime> Server<R> {
         }
     }
 
-    /// Disconect the given client, does nothing if the client is not currently connected.
-    pub async fn disconnect(&mut self, remote_addr: &SocketAddr) -> Result<(), IoError> {
+    /// Disconnect the given client, does nothing if the client is not currently connected.
+    pub fn disconnect(&mut self, remote_addr: &SocketAddr) {
         if let Some(client) = self.clients.get_mut(remote_addr) {
             match client.start_shutdown() {
                 Ok(true) => {
@@ -315,10 +315,7 @@ impl<R: Runtime> Server<R> {
 
             self.outgoing_udp
                 .extend(client.take_outgoing_packets().map(|p| (p, *remote_addr)));
-            self.send_outgoing().await?
         }
-
-        Ok(())
     }
 
     pub fn queue_send(
